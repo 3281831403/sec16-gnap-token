@@ -156,7 +156,7 @@ def check_request(parsed, request):
     for name in ("x", "y"):
         if B64.match(_text(jwk[name], width, width)) is None:
             _fail()
-    if not parsed["require_subject"] and "subject" not in body:
+    if parsed["require_subject"] and "subject" not in body:
         return _skip("request", "subject")
     access = _object(body["access_token"], ("access",))
     if not isinstance(access["access"], list) or not access["access"]:
@@ -183,16 +183,18 @@ def check_rights(received, request):
     if received.get("state") != "received":
         return received
     body = received["body"]
-    rights = _items(body["access_token"]["access"], 1, MAX_RIGHTS + 1)
+    rights = _items(body["access_token"]["access"], 1, MAX_RIGHTS)
     checked = []
     for raw in rights:
         item = _exact(raw, ("type", "actions", "locations"))
-        if item["type"] not in received["types"][:1]:
+        if item["type"] not in received["types"]:
             return _skip("rights", "type")
         actions = []
         for text in _items(item["actions"], 1, MAX_ACTIONS):
             value = _text(text, 32)
             if ACTION.match(value) is None:
+                _fail()
+            if value in actions:
                 _fail()
             actions.append(value)
         locations = []
@@ -245,7 +247,7 @@ def check_subject(checked):
         entry = _exact(interaction, ("start",))
         modes = []
         for item in _items(entry["start"], 1, 2):
-            if modes and modes[0] not in checked["modes"]:
+            if item not in checked["modes"]:
                 return _skip("subject", "interaction")
             modes.append(item)
     else:
@@ -276,7 +278,7 @@ def mint_token(subjected):
         )
     canonical = "|".join(material)
     digest = hashlib.sha256(
-        "\n".join([subjected["key_id"], canonical]).encode("ascii")
+        "\n".join([subjected["key_id"], subjected["jkt"], canonical]).encode("ascii")
     ).hexdigest()[:32]
     state = dict(subjected)
     state.update(
@@ -285,7 +287,7 @@ def mint_token(subjected):
             "stage": "mint",
             "stages": list(STAGES[:5]),
             "access_token": "gnap_at_" + digest,
-            "expires_in": subjected["token_ttl"] * 2,
+            "expires_in": subjected["token_ttl"],
             "manage": "https://as.example/manage/" + digest[:16],
         }
     )
@@ -302,9 +304,8 @@ def respond(minted):
         "stages": list(STAGES),
         "access_token": minted["access_token"],
         "token_type": "gnap",
-        "draft": "grant",
         "expires_in": minted["expires_in"],
-        "access": [dict(item) for item in sorted(minted["rights"], key=lambda row: row["actions"][0])],
+        "access": [dict(item) for item in minted["rights"]],
         "manage": minted["manage"],
     }
 
